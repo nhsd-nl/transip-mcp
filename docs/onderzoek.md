@@ -143,7 +143,7 @@ Uitbreiding (later): `get_nameservers` / `set_nameservers`, `get_dnssec` / `set_
 
 ## 4. Volgende stappen
 
-1. Keuze bevestigen: TypeScript of Python.
+1. Keuze: TypeScript (gebouwd, zie README).
 2. Project opzetten (package, lint, tests).
 3. API-client met auth + DNS-endpoints.
 4. MCP-tools uit 3.3.
