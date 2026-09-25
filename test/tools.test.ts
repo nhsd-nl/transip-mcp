@@ -31,8 +31,10 @@ describe("MCP tools", () => {
     const names = (await client.listTools()).tools.map((t) => t.name).sort();
     expect(names).toEqual([
       "add_dns_record",
+      "check_domain_availability",
       "delete_dns_record",
       "get_dnssec",
+      "get_domain_price",
       "get_nameservers",
       "list_dns_records",
       "list_domains",
@@ -93,5 +95,38 @@ describe("MCP tools", () => {
     const { call } = await connect({ testMode: true });
     const res = await call("add_dns_record", { domain: "example.com", name: "x", type: "A", content: "192.0.2.8" });
     expect(res.json.note).toContain("Test mode");
+  });
+
+  it("shows order tools only with allowOrders and not in read-only mode", async () => {
+    const names = async (o: Partial<Config>) => (await (await connect(o)).client.listTools()).tools.map((t) => t.name);
+    expect(await names({})).not.toContain("register_domain");
+    expect(await names({ allowOrders: true })).toEqual(expect.arrayContaining(["register_domain", "transfer_domain"]));
+    expect(await names({ allowOrders: true, readOnly: true })).not.toContain("register_domain");
+  });
+
+  it("quotes first, then registers with confirm", async () => {
+    const { call, api } = await connect({ allowOrders: true });
+    const first = await call("register_domain", { domain: "new.nl" });
+    expect(first.json.ordered).toBe(false);
+    expect(first.json.quote.tld.price).toBe(399);
+    expect(api.orders).toHaveLength(0);
+    const second = await call("register_domain", { domain: "new.nl", confirm: true });
+    expect(second.json.ordered).toBe(true);
+    expect(api.orders).toEqual([{ domainName: "new.nl" }]);
+  });
+
+  it("applies the allowed domains to orders", async () => {
+    const { call, api } = await connect({ allowOrders: true, allowedDomains: ["example.com"] });
+    const res = await call("register_domain", { domain: "new.nl", confirm: true });
+    expect(res.isError).toBe(true);
+    expect(api.orders).toHaveLength(0);
+  });
+
+  it("does not echo the auth code", async () => {
+    const { call, api } = await connect({ allowOrders: true });
+    api.availability.set("taken.nl", { status: "notfree", actions: ["transfer"] });
+    const res = await call("transfer_domain", { domain: "taken.nl", auth_code: "SECRETCODE", confirm: true });
+    expect(res.json.ordered).toBe(true);
+    expect(res.text).not.toContain("SECRETCODE");
   });
 });

@@ -42,6 +42,32 @@ export interface DnsSecEntry {
   publicKey: string;
 }
 
+export interface DomainAvailability {
+  domainName: string;
+  /** free, notfree, inyouraccount, unavailable, internalpull or internalpush */
+  status: string;
+  /** Possible actions, for example register, transfer or internalpull */
+  actions: string[];
+}
+
+export interface Tld {
+  name: string;
+  price?: number;
+  recurringPrice?: number;
+  capabilities?: string[];
+  minLength?: number;
+  maxLength?: number;
+  registrationPeriodLength?: number;
+  cancelTimeFrame?: number;
+}
+
+export interface DomainOrder {
+  domainName: string;
+  authCode?: string;
+  nameservers?: Nameserver[];
+  dnsEntries?: DnsEntry[];
+}
+
 export class TransipApiError extends Error {
   constructor(
     readonly status: number,
@@ -111,6 +137,28 @@ export class TransipClient {
   async getDnsSec(domain: string): Promise<DnsSecEntry[]> {
     const res = await this.request<{ dnsSecEntries: DnsSecEntry[] }>("GET", `/domains/${enc(domain)}/dnssec`);
     return res?.dnsSecEntries ?? [];
+  }
+
+  // ---- Ordering ----
+
+  async checkAvailability(domain: string): Promise<DomainAvailability> {
+    const res = await this.request<{ availability: DomainAvailability }>(
+      "GET",
+      `/domain-availability/${enc(domain)}`,
+    );
+    if (!res?.availability) throw new TransipApiError(200, "Availability response did not contain a result");
+    return res.availability;
+  }
+
+  async getTld(tld: string): Promise<Tld> {
+    const res = await this.request<{ tld: Tld }>("GET", `/tlds/${enc(tld)}`);
+    if (!res?.tld) throw new TransipApiError(200, `No information for TLD "${tld}"`);
+    return res.tld;
+  }
+
+  /** Registers a new domain, or transfers it when `authCode` is set. This costs money. */
+  async orderDomain(order: DomainOrder): Promise<void> {
+    await this.request("POST", "/domains", order);
   }
 
   // ---- HTTP ----
