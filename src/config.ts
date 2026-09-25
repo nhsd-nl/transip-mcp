@@ -16,6 +16,8 @@ export interface Config {
   readOnly: boolean;
   testMode: boolean;
   whitelistOnly: boolean;
+  /** Enables the tools that register or transfer domains. These cost money. */
+  allowOrders: boolean;
   tokenExpiration: string;
   /** Lowercase domain names. Empty means all domains are allowed. */
   allowedDomains: string[];
@@ -66,6 +68,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     // The demo account is shared, so writes always run in test mode there.
     testMode: demo || parseBool(env.TRANSIP_TEST_MODE, "TRANSIP_TEST_MODE"),
     whitelistOnly: parseBool(env.TRANSIP_WHITELIST_ONLY, "TRANSIP_WHITELIST_ONLY"),
+    allowOrders: parseBool(env.TRANSIP_ALLOW_ORDERS, "TRANSIP_ALLOW_ORDERS"),
     tokenExpiration: env.TRANSIP_TOKEN_EXPIRATION?.trim() || "30 minutes",
     allowedDomains,
   };

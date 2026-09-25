@@ -125,6 +125,17 @@ Minimaal (DNS):
 
 Uitbreiding (later): `get_nameservers` / `set_nameservers`, `get_dnssec` / `set_dnssec`, `get_domain`, en eventueel VPS, SSL, enz.
 
+Domeinen bestellen (toegevoegd):
+
+| Actie | Methode | Pad | Body |
+|---|---|---|---|
+| Beschikbaarheid | GET | `/v6/domain-availability/{name}` | geen |
+| TLD-info en prijs | GET | `/v6/tlds/{tld}` (bijvoorbeeld `.nl`) | geen |
+| Registreren | POST | `/v6/domains` | `domainName`, optioneel `contacts`, `nameservers`, `dnsEntries` |
+| Verhuizen | POST | `/v6/domains` | idem, plus `authCode` |
+
+Beschikbaarheid-status: `free`, `notfree`, `inyouraccount`, `unavailable`, `internalpull`, `internalpush`, met een lijst `actions` (bijvoorbeeld `register`, `transfer`).
+
 - Gebruik MCP tool annotations: `readOnlyHint` voor leestools, `destructiveHint` voor delete en replace.
 - Valideer input vóór het API-verzoek (type, IP-formaat, TTL, trailing dot bij CNAME/MX).
 - Geef na elke schrijfactie de nieuwe staat van de betrokken records terug.

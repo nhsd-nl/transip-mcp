@@ -12,7 +12,13 @@ async function main(): Promise<void> {
   await server.connect(new StdioServerTransport());
 
   // stdout is the MCP channel, so log to stderr only.
-  const mode = [config.readOnly && "read-only", config.testMode && "test mode"].filter(Boolean).join(", ");
+  const mode = [
+    config.readOnly && "read-only",
+    config.testMode && "test mode",
+    config.allowOrders && !config.readOnly && "orders enabled",
+  ]
+    .filter(Boolean)
+    .join(", ");
   console.error(`transip-mcp running on stdio${mode ? ` (${mode})` : ""}`);
 }
 

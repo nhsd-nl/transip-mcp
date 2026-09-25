@@ -4,6 +4,7 @@ import { z } from "zod";
 import { DNS_RECORD_TYPES, type Domain, type TransipClient } from "./client.js";
 import { normalizeDomain, type Config } from "./config.js";
 import { addRecord, deleteRecord, filterEntries, normalizeRecordName, replaceZone, updateRecord } from "./dns.js";
+import { checkAvailability, orderDomain, quote, validateDomainName, type OrderAction } from "./orders.js";
 
 const domainArg = z.string().min(1).describe('Domain name, for example "example.com"');
 const nameArg = z
@@ -18,6 +19,21 @@ const contentArg = z
       'SRV: "prio weight port target", TXT: text without quotes',
   );
 const expireArg = z.number().int().min(60).max(2_592_000).describe("TTL in seconds, for example 300 or 3600");
+const recordArg = z.object({ name: nameArg, type: typeArg, content: contentArg, expire: expireArg.default(300) });
+const nameserversArg = z
+  .array(
+    z.object({
+      hostname: z.string().min(1),
+      ipv4: z.string().optional().describe("Glue record, only for nameservers inside this domain"),
+      ipv6: z.string().optional().describe("Glue record, only for nameservers inside this domain"),
+    }),
+  )
+  .optional()
+  .describe("Nameservers to use. Omit to use the TransIP nameservers");
+const confirmArg = z
+  .boolean()
+  .optional()
+  .describe("Omit first to get the price. Set to true only after the user has seen the price and agreed to pay");
 
 /** Fields of a domain that are safe and useful to show. The auth code is left out on purpose. */
 const DOMAIN_FIELDS = ["name", "registrationDate", "renewalDate", "cancellationDate", "isDnsOnly", "isTransferLocked", "tags"];
@@ -104,6 +120,33 @@ export function registerTools(server: McpServer, client: TransipClient, config: 
     ({ domain }) => run(() => client.getDnsSec(checkDomain(domain))),
   );
 
+  server.registerTool(
+    "check_domain_availability",
+    {
+      title: "Check domain availability",
+      description:
+        "Check if domain names are free to register or can be transferred. " +
+        "Status is free, notfree, inyouraccount, unavailable, internalpull or internalpush.",
+      inputSchema: { domains: z.array(z.string().min(1)).min(1).max(20).describe('Domain names, for example ["example.nl"]') },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    ({ domains }) => run(() => checkAvailability(client, domains)),
+  );
+
+  server.registerTool(
+    "get_domain_price",
+    {
+      title: "Get domain price",
+      description: "Show availability, price and TLD rules for registering or transferring a domain. Orders nothing.",
+      inputSchema: {
+        domain: domainArg,
+        action: z.enum(["register", "transfer"]).default("register"),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    ({ domain, action }) => run(() => quote(client, validateDomainName(domain), action)),
+  );
+
   if (config.readOnly) return;
 
   // ---- Write tools ----
@@ -173,7 +216,7 @@ export function registerTools(server: McpServer, client: TransipClient, config: 
       inputSchema: {
         domain: domainArg,
         records: z
-          .array(z.object({ name: nameArg, type: typeArg, content: contentArg, expire: expireArg.default(300) }))
+          .array(recordArg)
           .min(1)
           .describe("The complete new set of records"),
         confirm: z.literal(true).describe("Must be true. Confirms that all other records will be deleted"),
@@ -181,5 +224,70 @@ export function registerTools(server: McpServer, client: TransipClient, config: 
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     ({ domain, records }) => run(() => replaceZone(client, checkDomain(domain), records), true),
+  );
+
+  if (!config.allowOrders) return;
+
+  // ---- Order tools (cost money) ----
+
+  function order(action: OrderAction) {
+    return (args: {
+      domain: string;
+      auth_code?: string;
+      nameservers?: { hostname: string; ipv4?: string; ipv6?: string }[];
+      dns_records?: z.infer<typeof recordArg>[];
+      confirm?: boolean;
+    }) =>
+      run(
+        () =>
+          orderDomain(client, {
+            domain: checkDomain(args.domain),
+            action,
+            authCode: args.auth_code,
+            nameservers: args.nameservers,
+            dnsRecords: args.dns_records,
+            confirm: args.confirm,
+          }),
+        true,
+      );
+  }
+
+  server.registerTool(
+    "register_domain",
+    {
+      title: "Register domain",
+      description:
+        "Register a new domain at TransIP. THIS COSTS MONEY. " +
+        "First call without confirm: this returns the price and orders nothing. " +
+        "Show the price to the user, and call again with confirm: true only after the user agrees.",
+      inputSchema: {
+        domain: domainArg,
+        nameservers: nameserversArg,
+        dns_records: z.array(recordArg).optional().describe("DNS records to create with the domain"),
+        confirm: confirmArg,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    order("register"),
+  );
+
+  server.registerTool(
+    "transfer_domain",
+    {
+      title: "Transfer domain",
+      description:
+        "Transfer a domain from another registrar to TransIP. THIS COSTS MONEY. " +
+        "First call without confirm: this returns the price and orders nothing. " +
+        "Show the price to the user, and call again with confirm: true only after the user agrees.",
+      inputSchema: {
+        domain: domainArg,
+        auth_code: z.string().min(1).describe("Auth code (verhuiscode / EPP code) from the current registrar"),
+        nameservers: nameserversArg,
+        dns_records: z.array(recordArg).optional().describe("DNS records to create with the domain"),
+        confirm: confirmArg,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    order("transfer"),
   );
 }

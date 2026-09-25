@@ -20,6 +20,7 @@ export function config(overrides: Partial<Config> = {}): Config {
     readOnly: false,
     testMode: false,
     whitelistOnly: false,
+    allowOrders: false,
     tokenExpiration: "30 minutes",
     allowedDomains: [],
     ...overrides,
@@ -39,6 +40,9 @@ export class FakeTransip {
   zones = new Map<string, DnsEntry[]>();
   failNext: { method: string; status: number; error: string } | undefined;
   authStatus = 200;
+  availability = new Map<string, { status: string; actions: string[] }>();
+  tlds = new Map<string, object>([[".nl", { name: ".nl", price: 399, recurringPrice: 749, registrationPeriodLength: 12 }]]);
+  orders: unknown[] = [];
   tokenExp = 9_999_999_999;
 
   fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
@@ -58,6 +62,21 @@ export class FakeTransip {
       const f = this.failNext;
       this.failNext = undefined;
       return json(f.status, { error: f.error });
+    }
+    const avail = /^\/v6\/domain-availability\/([^/]+)$/.exec(url.pathname);
+    if (avail) {
+      const name = decodeURIComponent(avail[1]);
+      const a = this.availability.get(name) ?? { status: "free", actions: ["register"] };
+      return json(200, { availability: { domainName: name, ...a } });
+    }
+    const tld = /^\/v6\/tlds\/([^/]+)$/.exec(url.pathname);
+    if (tld) {
+      const t = this.tlds.get(decodeURIComponent(tld[1]));
+      return t ? json(200, { tld: t }) : json(404, { error: "TLD not found" });
+    }
+    if (url.pathname === "/v6/domains" && method === "POST") {
+      this.orders.push(body);
+      return json(201);
     }
     if (url.pathname === "/v6/domains") {
       return json(200, { domains: [...this.zones.keys()].map((name) => ({ name, authCode: "SECRET" })) });
