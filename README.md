@@ -100,9 +100,54 @@ In `claude_desktop_config.json`:
 }
 ```
 
+### Via HTTP (remote)
+
+Met `--http` of `MCP_TRANSPORT=http` draait de server als Streamable HTTP-endpoint op `/mcp` (stateless, alleen `POST`). Elk verzoek moet `Authorization: Bearer <token>` meesturen.
+
+| Variabele | Beschrijving |
+|---|---|
+| `MCP_AUTH_TOKEN` / `MCP_AUTH_TOKEN_FILE` | bearer token, minstens 32 tekens (`openssl rand -hex 32`). Verplicht |
+| `MCP_HOST` | adres om op te luisteren, standaard `127.0.0.1` |
+| `MCP_PORT` | poort, standaard `8780` |
+| `MCP_ALLOWED_HOSTS` | komma-gescheiden `Host`-headers die de server accepteert (tegen DNS-rebinding) |
+
+`GET /health` geeft `{"ok":true}` zonder token.
+
 ### Eerst veilig proberen
 
 Begin met `TRANSIP_DEMO=true` (demo-account), of met je eigen account en `TRANSIP_TEST_MODE=true` of `TRANSIP_READ_ONLY=true`.
+
+## Deployment op nhsd.dev
+
+De server draait op `https://transip-mcp.nhsd.dev/mcp` als systemd-service achter nginx, naast de andere sites op die machine. Deployen gaat vanaf de Mac:
+
+```sh
+deploy/deploy.sh                                # bouwen, testen, uitrollen, controleren
+deploy/deploy.sh --key <klantnaam> <pad/naar.key>  # ook het TransIP key pair installeren
+deploy/deploy.sh --check                        # alleen de controles
+```
+
+Wat er op de server staat:
+
+| | |
+|---|---|
+| Code | `/opt/transip-mcp/app` (alleen `dist/` en productie-dependencies) |
+| Instellingen | `/opt/transip-mcp/env`, mode 600: `TRANSIP_*`-variabelen, `MCP_AUTH_TOKEN_FILE`, `MCP_ALLOWED_HOSTS` |
+| TransIP key | `/opt/transip-mcp/transip.key`, mode 600 |
+| Bearer token | `/opt/transip-mcp/token`, mode 600, eenmalig gemaakt door deploy.sh en nooit geprint |
+| Service | `transip-mcp.service`: eigen gebruiker zonder shell, luistert alleen op `127.0.0.1:8780`, alleen-lezen bestandssysteem, geen capabilities, syscall-filter (`systemd-analyze security`: 1.3) |
+| nginx | `/etc/nginx/sites-available/transip-mcp`: TLS (Let's Encrypt), alleen `/mcp` en `/health`, 5 verzoeken/s per IP, body max 1 MB, log zonder body of query |
+
+Andere instellingen (bijv. `TRANSIP_ALLOWED_DOMAINS`, `TRANSIP_ALLOW_ORDERS`) zet je in `/opt/transip-mcp/env`, daarna `systemctl restart transip-mcp`.
+
+Claude Code koppelen, zonder het token op het scherm:
+
+```sh
+claude mcp add --scope user --transport http transip https://transip-mcp.nhsd.dev/mcp \
+  --header "Authorization: Bearer $(ssh root@nhsd.dev cat /opt/transip-mcp/token)"
+```
+
+Token roteren: `ssh root@nhsd.dev 'openssl rand -hex 32 > /opt/transip-mcp/token && systemctl restart transip-mcp'`, en daarna de `claude mcp add` opnieuw.
 
 ## Ontwikkeling
 
@@ -116,4 +161,6 @@ npm run build
 
 - De private key staat alleen in het geheugen. De server logt de key niet en geeft hem nooit terug in tool-uitvoer.
 - `list_domains` geeft de auth code (verhuiscode) van domeinen niet terug.
+- In HTTP-mode vergelijkt de server het bearer token in constante tijd en weigert hij te starten zonder token van minstens 32 tekens.
+- Zet in het TransIP control panel de IP-whitelist van de key op het IP van de server (`217.154.75.224`) en `TRANSIP_WHITELIST_ONLY=true`: een gelekte key werkt dan nergens anders.
 - Gebruik `TRANSIP_ALLOWED_DOMAINS` en `TRANSIP_READ_ONLY` om de schade te beperken als het model een fout maakt.

@@ -1,0 +1,55 @@
+# transip-mcp over Streamable HTTP. Installed by deploy/deploy.sh at /etc/systemd/system/transip-mcp.service.
+#
+# The service holds the TransIP private key, so it runs as its own user with the strictest sandbox
+# systemd offers for a Node process: it reads only /opt/transip-mcp, writes nowhere, binds loopback
+# only (nginx terminates TLS), and can only open outbound IP sockets for api.transip.nl.
+[Unit]
+Description=TransIP MCP server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=transip-mcp
+Group=transip-mcp
+WorkingDirectory=/opt/transip-mcp/app
+EnvironmentFile=/opt/transip-mcp/env
+Environment=NODE_ENV=production
+Environment=MCP_TRANSPORT=http
+Environment=MCP_HOST=127.0.0.1
+Environment=MCP_PORT=8780
+ExecStart=/usr/bin/node /opt/transip-mcp/app/dist/index.js
+Restart=always
+RestartSec=5
+MemoryMax=512M
+TasksMax=64
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/opt/transip-mcp
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RemoveIPC=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
