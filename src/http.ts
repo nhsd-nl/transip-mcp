@@ -113,6 +113,13 @@ export function createApp(http: HttpConfig, fetchFn?: typeof fetch): Express {
       void transport.close();
       void server.close();
     });
+    // Log rejected requests by method and protocol version only; arguments may hold DNS data.
+    res.on("finish", () => {
+      if (res.statusCode < 400) return;
+      const messages = (Array.isArray(req.body) ? req.body : [req.body]) as { method?: unknown }[];
+      const methods = messages.map((m) => (typeof m?.method === "string" ? m.method : "response")).join(",");
+      console.error(`mcp ${res.statusCode}: ${methods} (protocol ${req.headers["mcp-protocol-version"] ?? "none"})`);
+    });
     try {
       await server.connect(transport);
       await transport.handleRequest(req, res, req.body);
