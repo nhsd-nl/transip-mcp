@@ -1,116 +1,136 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import express, { type Express } from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
+import { getOAuthProtectedResourceMetadataUrl, mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { TransipClient } from "./client.js";
-import { ConfigError, type Config } from "./config.js";
+import { ConfigError, DEFAULT_API_URL } from "./config.js";
+import { grantConfig, StatelessOAuthProvider, type Grant } from "./oauth.js";
+import { Sealer } from "./seal.js";
 import { registerTools } from "./tools.js";
 
-export const VERSION = "0.2.0";
-const MAX_BODY_BYTES = 1_000_000;
-const MIN_TOKEN_LENGTH = 32;
+export const VERSION = "0.3.0";
 
 export interface HttpConfig {
   host: string;
   port: number;
-  /** Bearer token every request must send. */
-  authToken: string;
-  /** Host header values to accept, lowercase. Empty accepts any host. */
-  allowedHosts: string[];
+  /** Public URL of this server, for example https://transip-mcp.nhsd.dev */
+  baseUrl: URL;
+  sealKey: Buffer;
+  apiUrl: string;
+  redirectHosts: string[];
 }
 
 export function loadHttpConfig(env: NodeJS.ProcessEnv = process.env): HttpConfig {
-  let authToken = env.MCP_AUTH_TOKEN?.trim();
-  if (!authToken && env.MCP_AUTH_TOKEN_FILE) authToken = readFileSync(env.MCP_AUTH_TOKEN_FILE, "utf8").trim();
-  if (!authToken || authToken.length < MIN_TOKEN_LENGTH) {
-    throw new ConfigError(
-      `HTTP mode needs MCP_AUTH_TOKEN or MCP_AUTH_TOKEN_FILE with at least ${MIN_TOKEN_LENGTH} characters, ` +
-        "for example from: openssl rand -hex 32",
-    );
+  if (!env.MCP_BASE_URL) throw new ConfigError("HTTP mode needs MCP_BASE_URL, for example https://transip-mcp.example.com");
+  let hex = env.MCP_SEAL_KEY?.trim();
+  if (!hex && env.MCP_SEAL_KEY_FILE) hex = readFileSync(env.MCP_SEAL_KEY_FILE, "utf8").trim();
+  if (!hex || !/^[0-9a-f]{64}$/i.test(hex)) {
+    throw new ConfigError("HTTP mode needs MCP_SEAL_KEY or MCP_SEAL_KEY_FILE with 64 hex characters (openssl rand -hex 32)");
   }
   const port = Number(env.MCP_PORT ?? 8780);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ConfigError(`MCP_PORT is not a port: ${env.MCP_PORT}`);
   return {
     host: env.MCP_HOST?.trim() || "127.0.0.1",
     port,
-    authToken,
-    allowedHosts: (env.MCP_ALLOWED_HOSTS ?? "")
+    baseUrl: new URL(env.MCP_BASE_URL),
+    sealKey: Buffer.from(hex, "hex"),
+    apiUrl: (env.TRANSIP_API_URL ?? DEFAULT_API_URL).replace(/\/+$/, ""),
+    redirectHosts: (env.MCP_REDIRECT_HOSTS ?? "claude.ai,claude.com")
       .split(",")
       .map((h) => h.trim().toLowerCase())
       .filter((h) => h !== ""),
   };
 }
 
-const digest = (s: string) => createHash("sha256").update(s).digest();
+/** TransIP clients per grant, so a TransIP access token is reused across requests. */
+class ClientCache {
+  private readonly entries = new Map<string, { client: TransipClient; used: number }>();
 
-/** Compares in constant time. Hashing first makes the lengths equal. */
-export function tokenMatches(header: string | undefined, token: string): boolean {
-  const match = /^Bearer\s+(\S+)\s*$/i.exec(header ?? "");
-  return match !== null && timingSafeEqual(digest(match[1]!), digest(token));
-}
+  constructor(
+    private readonly apiUrl: string,
+    private readonly fetchFn?: typeof fetch,
+  ) {}
 
-function send(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
-  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", ...headers });
-  res.end(JSON.stringify(body));
-}
-
-function rpcError(res: ServerResponse, status: number, message: string, headers?: Record<string, string>): void {
-  send(res, status, { jsonrpc: "2.0", error: { code: -32000, message }, id: null }, headers);
-}
-
-async function readJson(req: IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += (chunk as Buffer).length;
-    if (size > MAX_BODY_BYTES) throw new RangeError("body too large");
-    chunks.push(chunk as Buffer);
+  get(grant: Grant): TransipClient {
+    const key = createHash("sha256").update(JSON.stringify(grant)).digest("hex");
+    const now = Date.now();
+    let entry = this.entries.get(key);
+    if (!entry) {
+      for (const [k, e] of this.entries) if (now - e.used > 60 * 60 * 1000) this.entries.delete(k);
+      if (this.entries.size >= 200) this.entries.delete(this.entries.keys().next().value!);
+      entry = { client: new TransipClient(grantConfig(grant, this.apiUrl), this.fetchFn), used: now };
+      this.entries.set(key, entry);
+    }
+    entry.used = now;
+    return entry.client;
   }
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
 /**
- * Streamable HTTP in stateless mode: every POST gets its own McpServer and transport. The TransIP
- * client is shared, so its access token is reused across requests.
+ * Streamable HTTP in stateless mode behind OAuth. The server holds no TransIP credentials: each
+ * access token carries the user's own, sealed with the server's key.
  */
-export function createHttpServer(config: Config, http: HttpConfig, client = new TransipClient(config)): Server {
-  return createServer(async (req, res) => {
-    const path = (req.url ?? "/").split("?")[0];
+export function createApp(http: HttpConfig, fetchFn?: typeof fetch): Express {
+  const provider = new StatelessOAuthProvider({
+    sealer: new Sealer(http.sealKey),
+    apiUrl: http.apiUrl,
+    redirectHosts: http.redirectHosts,
+    fetchFn,
+  });
+  const clients = new ClientCache(http.apiUrl, fetchFn);
+  const mcpUrl = new URL("/mcp", http.baseUrl);
+
+  const app = express();
+  app.disable("x-powered-by");
+  // nginx on the same machine sets X-Forwarded-For; the rate limiters key on it.
+  app.set("trust proxy", "loopback");
+
+  app.get("/health", (_req, res) => void res.json({ ok: true }));
+  app.use(
+    mcpAuthRouter({
+      provider,
+      issuerUrl: http.baseUrl,
+      resourceServerUrl: mcpUrl,
+      scopesSupported: ["transip"],
+      resourceName: "TransIP",
+    }),
+  );
+  app.post("/consent", express.urlencoded({ extended: false, limit: "32kb" }), (req, res, next) => {
+    provider.consent(req, res).catch(next);
+  });
+
+  const auth = requireBearerAuth({ verifier: provider, resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(mcpUrl) });
+  app.post("/mcp", auth, express.json({ limit: "1mb" }), async (req, res) => {
+    const grant = req.auth!.extra!.grant as Grant;
+    const config = grantConfig(grant, http.apiUrl);
+    const server = new McpServer({ name: "transip-mcp", version: VERSION });
+    registerTools(server, clients.get(grant), config);
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    res.on("close", () => {
+      void transport.close();
+      void server.close();
+    });
     try {
-      if (path === "/health" && req.method === "GET") return send(res, 200, { ok: true });
-      if (path !== "/mcp") return send(res, 404, { error: "not found" });
-
-      const host = (req.headers.host ?? "").toLowerCase();
-      if (http.allowedHosts.length > 0 && !http.allowedHosts.includes(host)) {
-        return rpcError(res, 403, "Host not allowed");
-      }
-      if (!tokenMatches(req.headers.authorization, http.authToken)) {
-        return rpcError(res, 401, "Unauthorized", { "www-authenticate": 'Bearer realm="transip-mcp"' });
-      }
-      // Stateless: no server-initiated streams and no sessions to end.
-      if (req.method !== "POST") return rpcError(res, 405, "Method not allowed", { allow: "POST" });
-
-      let body: unknown;
-      try {
-        body = await readJson(req);
-      } catch (err) {
-        return err instanceof RangeError ? rpcError(res, 413, "Body too large") : rpcError(res, 400, "Invalid JSON");
-      }
-
-      const server = new McpServer({ name: "transip-mcp", version: VERSION });
-      registerTools(server, client, config);
-      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-      res.on("close", () => {
-        void transport.close();
-        void server.close();
-      });
       await server.connect(transport);
-      await transport.handleRequest(req, res, body);
+      await transport.handleRequest(req, res, req.body);
     } catch (err) {
       console.error("request failed:", err instanceof Error ? err.message : err);
-      if (!res.headersSent) rpcError(res, 500, "Internal error");
-      else res.end();
+      if (!res.headersSent) res.status(500).json({ jsonrpc: "2.0", error: { code: -32603, message: "Internal error" }, id: null });
     }
   });
+  // Stateless: no server-initiated streams and no sessions to end.
+  app.all("/mcp", auth, (_req, res) => {
+    res.set("allow", "POST").status(405).json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed" }, id: null });
+  });
+
+  app.use((_req, res) => void res.status(404).json({ error: "not found" }));
+  app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const status = (err as { status?: number }).status ?? 500;
+    if (status >= 500) console.error("request failed:", err instanceof Error ? err.message : err);
+    res.status(status).json({ error: status === 413 ? "body too large" : status < 500 ? "bad request" : "internal error" });
+  });
+  return app;
 }
