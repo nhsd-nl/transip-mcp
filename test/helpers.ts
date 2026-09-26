@@ -45,6 +45,9 @@ export class FakeTransip {
   orders: unknown[] = [];
   tokenExp = 9_999_999_999;
 
+  /** Requests left in the fake rate limit window; each API call (not /auth) uses one. */
+  rateRemaining = 1000;
+
   fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input));
     const method = init?.method ?? "GET";
@@ -52,8 +55,17 @@ export class FakeTransip {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     this.calls.push({ method, url, headers, body });
 
+    if (url.pathname !== "/v6/auth") this.rateRemaining--;
     const json = (status: number, data?: unknown) =>
-      new Response(data === undefined ? null : JSON.stringify(data), { status });
+      new Response(data === undefined ? null : JSON.stringify(data), {
+        status,
+        headers:
+          url.pathname === "/v6/auth"
+            ? {}
+            : { "X-Rate-Limit-Limit": "1000", "X-Rate-Limit-Remaining": String(this.rateRemaining), "X-Rate-Limit-Reset": "2000000000" },
+      });
+
+    if (url.pathname === "/v6/api-test") return json(200, { ping: "pong" });
 
     if (url.pathname === "/v6/auth") {
       return this.authStatus === 200 ? json(200, { token: makeJwt(this.tokenExp) }) : json(this.authStatus, { error: "bad" });

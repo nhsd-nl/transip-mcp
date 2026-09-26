@@ -12,6 +12,7 @@ Achtergrond en API-details: [docs/onderzoek.md](docs/onderzoek.md).
 | `list_dns_records` | records van een domein, optioneel filter op `name` en `type` | nee |
 | `get_nameservers` | nameservers van een domein | nee |
 | `get_dnssec` | DNSSEC-entries van een domein | nee |
+| `get_rate_limit` | TransIP API-limiet: toegestaan per venster, resterend, reset-tijd | nee |
 | `add_dns_record` | één record toevoegen | ja |
 | `update_dns_record` | content en/of TTL van één record wijzigen | ja |
 | `delete_dns_record` | één record verwijderen | ja |
@@ -25,6 +26,7 @@ Ondersteunde types: `A`, `AAAA`, `CNAME`, `MX`, `NS`, `TXT`, `SRV`, `SSHFP`, `TL
 
 Gedrag:
 
+- Als er minder dan 10% van de TransIP-limiet over is, krijgt elk tool-resultaat een `rateLimitWarning`.
 - Record-namen zijn relatief. `@`, `""` en `example.com.` worden `@`. `www.example.com.` wordt `www`.
 - De server controleert de content vóór het verzoek (IP-adressen, MX- en SRV-formaat, TTL tussen 60 en 2592000).
 - Records hebben bij TransIP geen ID. Als meerdere records dezelfde naam en hetzelfde type hebben, moet je bij `update_dns_record` `current_content` meegeven, en bij `delete_dns_record` `content`.

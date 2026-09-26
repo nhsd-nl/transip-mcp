@@ -68,6 +68,16 @@ export interface DomainOrder {
   dnsEntries?: DnsEntry[];
 }
 
+/** Rate limit as TransIP last reported it in the X-Rate-Limit-* headers. */
+export interface RateLimit {
+  limit: number;
+  remaining: number;
+  /** Seconds since epoch when the window resets. */
+  reset: number;
+  /** Seconds since epoch when TransIP reported this. */
+  observedAt: number;
+}
+
 export class TransipApiError extends Error {
   constructor(
     readonly status: number,
@@ -86,6 +96,8 @@ const TOKEN_REFRESH_MARGIN = 60;
 export class TransipClient {
   private token: string | undefined;
   private tokenExp = 0;
+  /** Last rate limit TransIP reported, if any request has been made yet. */
+  rateLimit: RateLimit | undefined;
 
   constructor(
     private readonly config: Config,
@@ -163,6 +175,12 @@ export class TransipClient {
 
   // ---- HTTP ----
 
+  /** Makes a cheap request so the rate limit headers are fresh, then returns them. */
+  async refreshRateLimit(): Promise<RateLimit | undefined> {
+    await this.request("GET", "/api-test");
+    return this.rateLimit;
+  }
+
   async request<T = unknown>(method: string, path: string, body?: unknown): Promise<T | undefined> {
     let res = await this.send(method, path, body);
     // A key pair can mint a new token, so retry once when the current one is rejected.
@@ -177,7 +195,7 @@ export class TransipClient {
     const token = await this.getToken();
     const url = new URL(this.config.apiUrl + path);
     if (this.config.testMode) url.searchParams.set("test", "1");
-    return this.fetchFn(url, {
+    const res = await this.fetchFn(url, {
       method,
       headers: {
         Authorization: `Bearer ${token}`,
@@ -186,6 +204,13 @@ export class TransipClient {
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+    const limit = Number(res.headers.get("X-Rate-Limit-Limit"));
+    const remaining = Number(res.headers.get("X-Rate-Limit-Remaining"));
+    const reset = Number(res.headers.get("X-Rate-Limit-Reset"));
+    if (res.headers.has("X-Rate-Limit-Remaining") && Number.isFinite(remaining)) {
+      this.rateLimit = { limit, remaining, reset, observedAt: this.now() };
+    }
+    return res;
   }
 
   private async getToken(): Promise<string> {
