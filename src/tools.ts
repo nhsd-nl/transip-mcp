@@ -59,13 +59,45 @@ export function registerTools(server: McpServer, client: TransipClient, config: 
     try {
       let result = await fn();
       if (write && testNote && result && typeof result === "object") result = { ...result, note: testNote };
+      const warning = rateLimitWarning();
+      if (warning) result = Array.isArray(result) ? { result, rateLimitWarning: warning } : { ...(result as object), rateLimitWarning: warning };
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     } catch (err) {
       return { isError: true, content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }] };
     }
   }
 
+  /** Warns once less than 10% of the TransIP rate limit is left in the current window. */
+  function rateLimitWarning(): string | undefined {
+    const rl = client.rateLimit;
+    if (!rl || !rl.limit || rl.remaining > rl.limit * 0.1) return undefined;
+    return `Only ${rl.remaining} of ${rl.limit} TransIP API requests left until ${new Date(rl.reset * 1000).toISOString()}`;
+  }
+
   // ---- Read tools ----
+
+  server.registerTool(
+    "get_rate_limit",
+    {
+      title: "Get API rate limit",
+      description:
+        "Show the TransIP API rate limit: requests allowed per window, requests left and when the window resets. " +
+        "Makes one cheap test request to get current numbers.",
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    () =>
+      run(async () => {
+        const rl = await client.refreshRateLimit();
+        if (!rl) return { note: "TransIP did not send rate limit headers" };
+        return {
+          limit: rl.limit,
+          remaining: rl.remaining,
+          used: rl.limit - rl.remaining,
+          resetsAt: new Date(rl.reset * 1000).toISOString(),
+          resetsInSeconds: Math.max(0, rl.reset - rl.observedAt),
+        };
+      }),
+  );
 
   server.registerTool(
     "list_domains",

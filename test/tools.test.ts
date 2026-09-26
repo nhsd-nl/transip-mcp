@@ -36,6 +36,7 @@ describe("MCP tools", () => {
       "get_dnssec",
       "get_domain_price",
       "get_nameservers",
+      "get_rate_limit",
       "list_dns_records",
       "list_domains",
       "replace_dns_zone",
@@ -128,5 +129,20 @@ describe("MCP tools", () => {
     const res = await call("transfer_domain", { domain: "taken.nl", auth_code: "SECRETCODE", confirm: true });
     expect(res.json.ordered).toBe(true);
     expect(res.text).not.toContain("SECRETCODE");
+  });
+
+  it("reports the TransIP rate limit", async () => {
+    const { call } = await connect();
+    const res = await call("get_rate_limit");
+    expect(res.json).toMatchObject({ limit: 1000, remaining: 999, used: 1, resetsAt: "2033-05-18T03:33:20.000Z" });
+  });
+
+  it("warns when the rate limit is nearly used up", async () => {
+    const { api, call } = await connect();
+    expect((await call("list_domains")).json).toBeInstanceOf(Array);
+    api.rateRemaining = 50;
+    const res = await call("list_dns_records", { domain: "example.com" });
+    expect(res.json.rateLimitWarning).toContain("Only 49 of 1000");
+    expect(res.json.result).toHaveLength(1);
   });
 });
