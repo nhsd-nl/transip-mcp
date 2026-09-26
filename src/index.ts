@@ -4,7 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { TransipClient } from "./client.js";
 import { loadConfig, type Config } from "./config.js";
 import { createApp, loadHttpConfig, VERSION } from "./http.js";
-import { registerTools } from "./tools.js";
+import { registerTools, SERVER_INSTRUCTIONS } from "./tools.js";
 
 function modeText(config: Config): string {
   const mode = [
@@ -31,7 +31,7 @@ async function main(): Promise<void> {
   }
 
   const config = loadConfig();
-  const server = new McpServer({ name: "transip-mcp", version: VERSION });
+  const server = new McpServer({ name: "transip-mcp", version: VERSION }, { instructions: SERVER_INSTRUCTIONS });
   registerTools(server, new TransipClient(config), config);
   await server.connect(new StdioServerTransport());
   // stdout is the MCP channel, so log to stderr only.

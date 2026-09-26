@@ -42,6 +42,15 @@ function pick(domain: Domain): Record<string, unknown> {
   return Object.fromEntries(DOMAIN_FIELDS.filter((k) => k in domain).map((k) => [k, domain[k]]));
 }
 
+/** Sent to the client as server instructions: the TransIP API limits requests per time window. */
+export const SERVER_INSTRUCTIONS =
+  "The TransIP API allows a limited number of requests per time window (get_rate_limit shows the numbers). " +
+  "Each tool description says how many requests it costs. Be economical: fetch a zone once with list_dns_records " +
+  "and reuse it, do not poll, and do not loop over many domains without need. For more than a handful of record " +
+  "changes on one domain, prefer one replace_dns_zone (2 requests) over many single-record calls, but only when the " +
+  "user agrees to replacing the zone. If a result has rateLimitWarning, tell the user and slow down. On a rate limit " +
+  "error, wait until the reset time it mentions instead of retrying.";
+
 export function registerTools(server: McpServer, client: TransipClient, config: Config): void {
   const testNote = config.testMode
     ? "Test mode is on: TransIP validated this request but did not apply it."
@@ -82,7 +91,7 @@ export function registerTools(server: McpServer, client: TransipClient, config: 
       title: "Get API rate limit",
       description:
         "Show the TransIP API rate limit: requests allowed per window, requests left and when the window resets. " +
-        "Makes one cheap test request to get current numbers.",
+        "Costs 1 API request. Only call it when the user asks about limits or after a rate limit error; other tools add a rateLimitWarning by themselves when the limit runs low.",
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     () =>
@@ -103,7 +112,7 @@ export function registerTools(server: McpServer, client: TransipClient, config: 
     "list_domains",
     {
       title: "List domains",
-      description: "List the domains in the TransIP account.",
+      description: "List the domains in the TransIP account. Costs 1 API request; reuse the result instead of calling again.",
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     () =>
@@ -118,7 +127,9 @@ export function registerTools(server: McpServer, client: TransipClient, config: 
     "list_dns_records",
     {
       title: "List DNS records",
-      description: "List the DNS records of a domain. Optionally filter on name and type.",
+      description:
+        "List the DNS records of a domain. Optionally filter on name and type. " +
+        "Costs 1 API request for the whole zone, filtered or not: fetch a zone once and reuse it rather than calling per record.",
       inputSchema: { domain: domainArg, name: nameArg.optional(), type: typeArg.optional() },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -134,7 +145,8 @@ export function registerTools(server: McpServer, client: TransipClient, config: 
     "get_nameservers",
     {
       title: "Get nameservers",
-      description: "Show the nameservers of a domain. DNS records at TransIP only work with the TransIP nameservers.",
+      description:
+        "Show the nameservers of a domain. DNS records at TransIP only work with the TransIP nameservers. Costs 1 API request.",
       inputSchema: { domain: domainArg },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -145,7 +157,7 @@ export function registerTools(server: McpServer, client: TransipClient, config: 
     "get_dnssec",
     {
       title: "Get DNSSEC entries",
-      description: "Show the DNSSEC entries of a domain.",
+      description: "Show the DNSSEC entries of a domain. Costs 1 API request.",
       inputSchema: { domain: domainArg },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -158,7 +170,8 @@ export function registerTools(server: McpServer, client: TransipClient, config: 
       title: "Check domain availability",
       description:
         "Check if domain names are free to register or can be transferred. " +
-        "Status is free, notfree, inyouraccount, unavailable, internalpull or internalpush.",
+        "Status is free, notfree, inyouraccount, unavailable, internalpull or internalpush. " +
+        "Costs 1 API request per domain name, so only check names the user is interested in.",
       inputSchema: { domains: z.array(z.string().min(1)).min(1).max(20).describe('Domain names, for example ["example.nl"]') },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -169,7 +182,8 @@ export function registerTools(server: McpServer, client: TransipClient, config: 
     "get_domain_price",
     {
       title: "Get domain price",
-      description: "Show availability, price and TLD rules for registering or transferring a domain. Orders nothing.",
+      description:
+        "Show availability, price and TLD rules for registering or transferring a domain. Orders nothing. Costs 2 to 3 API requests.",
       inputSchema: {
         domain: domainArg,
         action: z.enum(["register", "transfer"]).default("register"),
@@ -187,7 +201,9 @@ export function registerTools(server: McpServer, client: TransipClient, config: 
     "add_dns_record",
     {
       title: "Add DNS record",
-      description: "Add one DNS record to a domain. Existing records are not changed.",
+      description:
+        "Add one DNS record to a domain. Existing records are not changed. " +
+        "Costs 2 API requests (read zone, add). To add or change many records at once, replace_dns_zone costs only 2 in total.",
       inputSchema: { domain: domainArg, name: nameArg, type: typeArg, content: contentArg, expire: expireArg.default(300) },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
@@ -201,7 +217,8 @@ export function registerTools(server: McpServer, client: TransipClient, config: 
       title: "Update DNS record",
       description:
         "Change the content and/or TTL of one existing DNS record, selected by name and type. " +
-        "When more than one record has that name and type, give current_content to select one.",
+        "When more than one record has that name and type, give current_content to select one. " +
+        "Costs 2 API requests, or 3 to 4 when the TTL changes.",
       inputSchema: {
         domain: domainArg,
         name: nameArg,
@@ -225,7 +242,7 @@ export function registerTools(server: McpServer, client: TransipClient, config: 
       title: "Delete DNS record",
       description:
         "Delete one DNS record, selected by name and type. " +
-        "When more than one record has that name and type, give content to select one.",
+        "When more than one record has that name and type, give content to select one. Costs 2 API requests.",
       inputSchema: {
         domain: domainArg,
         name: nameArg,
@@ -244,7 +261,8 @@ export function registerTools(server: McpServer, client: TransipClient, config: 
       description:
         "Replace ALL DNS records of a domain with the given list. Records not in the list are deleted. " +
         "Only use this when the user explicitly asks to replace the whole zone. " +
-        "The result contains the previous records, so they can be restored.",
+        "The result contains the previous records, so they can be restored. " +
+        "Costs 2 API requests regardless of the number of records.",
       inputSchema: {
         domain: domainArg,
         records: z
@@ -291,7 +309,8 @@ export function registerTools(server: McpServer, client: TransipClient, config: 
       description:
         "Register a new domain at TransIP. THIS COSTS MONEY. " +
         "First call without confirm: this returns the price and orders nothing. " +
-        "Show the price to the user, and call again with confirm: true only after the user agrees.",
+        "Show the price to the user, and call again with confirm: true only after the user agrees. " +
+        "Each call costs 2 to 4 API requests.",
       inputSchema: {
         domain: domainArg,
         nameservers: nameserversArg,
@@ -310,7 +329,8 @@ export function registerTools(server: McpServer, client: TransipClient, config: 
       description:
         "Transfer a domain from another registrar to TransIP. THIS COSTS MONEY. " +
         "First call without confirm: this returns the price and orders nothing. " +
-        "Show the price to the user, and call again with confirm: true only after the user agrees.",
+        "Show the price to the user, and call again with confirm: true only after the user agrees. " +
+        "Each call costs 2 to 4 API requests.",
       inputSchema: {
         domain: domainArg,
         auth_code: z.string().min(1).describe("Auth code (verhuiscode / EPP code) from the current registrar"),

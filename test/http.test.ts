@@ -116,6 +116,12 @@ describe("HTTP transport with OAuth", () => {
   it("runs the flow and serves tools with the user's own credentials", async () => {
     const { url, api } = await start();
     const { tokens } = await connect(url);
+    const init = await rpc(url, tokens!.access_token, "initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "t", version: "0" },
+    });
+    expect(((await init.json()) as { result: { instructions: string } }).result.instructions).toContain("get_rate_limit");
     const list = await callTool(url, tokens!.access_token, "list_domains");
     expect(list.text).toContain("example.com");
     const records = await callTool(url, tokens!.access_token, "list_dns_records", { domain: "example.com" });

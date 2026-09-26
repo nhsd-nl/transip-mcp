@@ -9,7 +9,7 @@ import { TransipClient } from "./client.js";
 import { ConfigError, DEFAULT_API_URL } from "./config.js";
 import { grantConfig, StatelessOAuthProvider, type Grant } from "./oauth.js";
 import { Sealer } from "./seal.js";
-import { registerTools } from "./tools.js";
+import { registerTools, SERVER_INSTRUCTIONS } from "./tools.js";
 
 export const VERSION = "0.3.0";
 
@@ -106,7 +106,7 @@ export function createApp(http: HttpConfig, fetchFn?: typeof fetch): Express {
   app.post("/mcp", auth, express.json({ limit: "1mb" }), async (req, res) => {
     const grant = req.auth!.extra!.grant as Grant;
     const config = grantConfig(grant, http.apiUrl);
-    const server = new McpServer({ name: "transip-mcp", version: VERSION });
+    const server = new McpServer({ name: "transip-mcp", version: VERSION }, { instructions: SERVER_INSTRUCTIONS });
     registerTools(server, clients.get(grant), config);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on("close", () => {
