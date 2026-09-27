@@ -212,7 +212,7 @@ describe("HTTP config and sealing", () => {
     expect(() => loadHttpConfig({})).toThrow(ConfigError);
     expect(() => loadHttpConfig({ MCP_BASE_URL: "https://x.test", MCP_SEAL_KEY: "short" })).toThrow(ConfigError);
     const c = loadHttpConfig({ MCP_BASE_URL: "https://x.test", MCP_SEAL_KEY: "ab".repeat(32) });
-    expect(c).toMatchObject({ host: "127.0.0.1", port: 8780, redirectHosts: ["claude.ai", "claude.com"] });
+    expect(c).toMatchObject({ host: "127.0.0.1", port: 8780, redirectHosts: ["claude.ai", "claude.com", "chatgpt.com"] });
   });
 
   it("seals, binds the kind and expires", () => {

@@ -38,7 +38,7 @@ export function loadHttpConfig(env: NodeJS.ProcessEnv = process.env): HttpConfig
     baseUrl: new URL(env.MCP_BASE_URL),
     sealKey: Buffer.from(hex, "hex"),
     apiUrl: (env.TRANSIP_API_URL ?? DEFAULT_API_URL).replace(/\/+$/, ""),
-    redirectHosts: (env.MCP_REDIRECT_HOSTS ?? "claude.ai,claude.com")
+    redirectHosts: (env.MCP_REDIRECT_HOSTS ?? "claude.ai,claude.com,chatgpt.com")
       .split(",")
       .map((h) => h.trim().toLowerCase())
       .filter((h) => h !== ""),

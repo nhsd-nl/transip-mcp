@@ -120,7 +120,7 @@ Wil je iets wijzigen, koppel dan opnieuw.
 | `MCP_SEAL_KEY` / `MCP_SEAL_KEY_FILE` | 32 bytes hex (`openssl rand -hex 32`) waarmee tokens versleuteld worden. Verplicht. Vervangen logt iedereen uit |
 | `MCP_HOST` | adres om op te luisteren, standaard `127.0.0.1` |
 | `MCP_PORT` | poort, standaard `8780` |
-| `MCP_REDIRECT_HOSTS` | hosts waar OAuth naar terug mag sturen, standaard `claude.ai,claude.com`. `http://localhost` (Claude Code) mag altijd |
+| `MCP_REDIRECT_HOSTS` | hosts waar OAuth naar terug mag sturen, standaard `claude.ai,claude.com,chatgpt.com`. `http://localhost` (Claude Code) mag altijd |
 
 Levensduur: access token 1 uur, refresh token 30 dagen (verlengt bij gebruik), autorisatiecode 5 minuten en eenmalig.
 
@@ -149,6 +149,7 @@ deploy/deploy.sh --check  # alleen de controles
 ### Koppelen
 
 - **claude.ai / Claude Desktop / mobiel**: Instellingen → Connectors → Custom connector toevoegen, URL `https://transip-mcp.nhsd.dev/mcp`. Claude opent de koppelpagina.
+- **ChatGPT**: Instellingen → Apps & Connectors → Advanced → Developer mode aan, daarna Create/Add connector met URL `https://transip-mcp.nhsd.dev/mcp` en authenticatie OAuth.
 - **Claude Code**: `claude mcp add --scope user --transport http transip https://transip-mcp.nhsd.dev/mcp`, daarna in een Claude Code-sessie `/mcp` → transip → Authenticate.
 
 Maak voor de key in het TransIP control panel (Account → API) een key pair, en zet bij voorkeur de IP-whitelist aan met alleen `217.154.75.224`. Een gelekte key werkt dan nergens anders. Intrekken: verwijder de key pair bij TransIP.
@@ -166,6 +167,6 @@ npm run build
 - De private key staat alleen in het geheugen. De server logt de key niet en geeft hem nooit terug in tool-uitvoer.
 - `list_domains` geeft de auth code (verhuiscode) van domeinen niet terug.
 - In HTTP-mode staat er geen TransIP key op de server. Wie alleen de URL heeft, kan niets. Wie de server overneemt, vindt geen keys; wel de seal key, dus vervang die dan.
-- OAuth stuurt alleen terug naar claude.ai, claude.com en localhost, zodat een andere site de koppelpagina niet kan misbruiken.
+- OAuth stuurt alleen terug naar claude.ai, claude.com, chatgpt.com en localhost, zodat een andere site de koppelpagina niet kan misbruiken.
 - De refresh token bevat (versleuteld) je key, en de client bewaart hem. Zet daarom de IP-whitelist van de key op `217.154.75.224`.
 - Gebruik `TRANSIP_ALLOWED_DOMAINS` en `TRANSIP_READ_ONLY` om de schade te beperken als het model een fout maakt.
