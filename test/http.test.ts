@@ -28,7 +28,7 @@ async function start() {
   const server = createApp(http, api.fetch).listen(0, "127.0.0.1");
   servers.push(server);
   await new Promise((r) => server.once("listening", r));
-  return { api, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+  return { api, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, sealKey: http.sealKey };
 }
 
 const form = (data: Record<string, string>) => ({
@@ -38,15 +38,30 @@ const form = (data: Record<string, string>) => ({
   redirect: "manual" as const,
 });
 
-/** Runs the whole OAuth flow the way claude.ai does and returns the tokens. */
-async function connect(url: string, fields: Record<string, string> = { access_token: makeJwt(9_999_999_999) }) {
+interface Client {
+  client_id: string;
+  client_secret?: string;
+  client_secret_expires_at?: number;
+}
+
+async function register(url: string, authMethod = "none"): Promise<Client> {
   const reg = await fetch(`${url}/register`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ client_name: "Claude", redirect_uris: [REDIRECT], token_endpoint_auth_method: "none" }),
+    body: JSON.stringify({ client_name: "Claude", redirect_uris: [REDIRECT], token_endpoint_auth_method: authMethod }),
   });
   expect(reg.status).toBe(201);
-  const { client_id } = (await reg.json()) as { client_id: string };
+  return (await reg.json()) as Client;
+}
+
+/** Runs the whole OAuth flow the way claude.ai does and returns the tokens. */
+async function connect(
+  url: string,
+  fields: Record<string, string> = { access_token: makeJwt(9_999_999_999) },
+  client?: Client,
+) {
+  const { client_id, client_secret } = client ?? (await register(url));
+  const secret: Record<string, string> = client_secret ? { client_secret } : {};
 
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
@@ -75,7 +90,14 @@ async function connect(url: string, fields: Record<string, string> = { access_to
     fetch(`${url}/token`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ grant_type: "authorization_code", code, code_verifier: verifier, client_id, redirect_uri: REDIRECT }),
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code,
+        code_verifier: verifier,
+        client_id,
+        ...secret,
+        redirect_uri: REDIRECT,
+      }),
     });
   const tokenRes = await tokenRequest();
   expect(tokenRes.status).toBe(200);
@@ -162,6 +184,39 @@ describe("HTTP transport with OAuth", () => {
     expect(refreshed.status).toBe(200);
     const next = (await refreshed.json()) as { access_token: string };
     expect((await callTool(url, next.access_token, "list_domains")).isError).toBe(false);
+  });
+
+  it("gives confidential clients a secret that never expires", async () => {
+    const { url } = await start();
+    const client = await register(url, "client_secret_post");
+    expect(client.client_secret).toBeTruthy();
+    expect(client.client_secret_expires_at).toBe(0);
+    expect((await connect(url, undefined, client)).tokens).toBeDefined();
+  });
+
+  it("keeps clients working whose sealed registration carries an expired secret", async () => {
+    // Before 0.3.1 the SDK's 30-day expiry was sealed into the client ID, so after a month every
+    // token request failed with "Client secret has expired" and claude.ai logged the user out.
+    const { url, sealKey } = await start();
+    const issued = Math.floor(Date.now() / 1000) - 31 * 24 * 60 * 60;
+    const info = {
+      client_name: "Claude",
+      redirect_uris: [REDIRECT],
+      token_endpoint_auth_method: "client_secret_post",
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      client_secret: "s3cret",
+      client_id_issued_at: issued,
+      client_secret_expires_at: issued + 30 * 24 * 60 * 60,
+    };
+    const client = { client_id: new Sealer(sealKey).seal("client", info, 3600), client_secret: "s3cret" };
+    const { tokens } = await connect(url, undefined, client);
+    const refreshed = await fetch(`${url}/token`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: tokens!.refresh_token, ...client }),
+    });
+    expect(refreshed.status).toBe(200);
   });
 
   it("rejects forged tokens and refresh tokens used as access tokens", async () => {

@@ -90,7 +90,12 @@ export class StatelessOAuthProvider implements OAuthServerProvider {
   get clientsStore(): OAuthRegisteredClientsStore {
     const { sealer, redirectHosts } = this.opts;
     return {
-      getClient: (clientId) => sealer.open<OAuthClientInformationFull>("client", clientId),
+      getClient: (clientId) => {
+        const client = sealer.open<OAuthClientInformationFull>("client", clientId);
+        // Registrations before 0.3.1 sealed in the SDK's 30-day secret expiry, after which every
+        // token request failed and claude.ai dropped the connection. The secret now never expires.
+        return client && { ...client, client_secret_expires_at: 0 };
+      },
       registerClient: (client) => {
         const bad = client.redirect_uris.find((u) => !redirectAllowed(String(u), redirectHosts));
         if (bad !== undefined) throw new InvalidClientMetadataError(`redirect_uri not allowed: ${bad}`);

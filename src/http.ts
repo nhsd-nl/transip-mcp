@@ -11,7 +11,7 @@ import { grantConfig, StatelessOAuthProvider, type Grant } from "./oauth.js";
 import { Sealer } from "./seal.js";
 import { registerTools, SERVER_INSTRUCTIONS } from "./tools.js";
 
-export const VERSION = "0.3.0";
+export const VERSION = "0.3.1";
 
 export interface HttpConfig {
   host: string;
@@ -96,6 +96,9 @@ export function createApp(http: HttpConfig, fetchFn?: typeof fetch): Express {
       resourceServerUrl: mcpUrl,
       scopesSupported: ["transip"],
       resourceName: "TransIP",
+      // The SDK lets a client secret expire after 30 days by default. claude.ai registers once per
+      // connector and never renews it, so an expiring secret logs the user out after a month.
+      clientRegistrationOptions: { clientSecretExpirySeconds: 0 },
     }),
   );
   app.post("/consent", express.urlencoded({ extended: false, limit: "32kb" }), (req, res, next) => {
