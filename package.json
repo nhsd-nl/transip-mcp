@@ -1,6 +1,6 @@
 {
   "name": "transip-mcp",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "MCP server for managing TransIP DNS via the TransIP REST API v6",
   "type": "module",
   "bin": {
